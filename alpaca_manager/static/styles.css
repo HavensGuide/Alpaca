@@ -406,3 +406,15 @@ table.corr-matrix td { border: 2px solid var(--surface); border-radius: 6px; min
   .topbar { position: static; }
   .mk-side, .bt-form-card { position: static; }
 }
+
+/* news */
+#mk-sent { margin-top: 2px; border-top: 1px solid var(--border); padding-top: 6px; }
+.sent-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 0; }
+.score-chip { display: inline-block; min-width: 50px; text-align: center; padding: 2px 6px; border-radius: 6px; font-weight: 600; font-size: .82rem; }
+.run-prog { width: 120px; height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
+.run-prog > span { display: block; height: 100%; background: var(--accent); }
+.news-table { max-height: 460px; overflow-y: auto; }
+#nw-count { margin-top: 2px; }
+
+/* Grid children may shrink below their content width (stops date inputs overflowing). */
+.grid2 > * { min-width: 0; }

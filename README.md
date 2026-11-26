@@ -95,6 +95,8 @@ alpaca_manager/
   backtest.py    bar-by-bar backtester (shared rebalance logic with the bots)
   bots.py        scheduled paper-trading bots with their own ledgers
   api_extra.py   API for markets, baskets, performance, strategies, backtests, bots
+  news/          news pipeline: store (SQLite), scorers, pipeline + background runs
+  api_news.py    API for news runs, series, articles and coverage
   strategies/    plugin API (base.py), built-ins, and plugin discovery (registry.py)
   static/     the single-page UI (plain HTML/CSS/JS, no build step)
   static/vendor/ TradingView Lightweight Charts 4.2.3 (Apache-2.0, licence alongside)
@@ -185,6 +187,64 @@ class PriceAboveAverage(Strategy):
 
 A plugin that fails to import is listed with its error instead of breaking the app. Plugins
 are ordinary Python that runs on your computer, so only add code you trust.
+
+## News sentiment pipeline
+
+The **News** tab (also `alpaca-manager news` on the command line) scores Alpaca news for one
+or many tickers over any date range. It stores the results as time series in **one SQLite
+database**: `~/.alpaca_manager/news.db`, or `news_demo.db` for the demo account's simulated
+headlines, so the two never mix.
+
+- **Bucket size:** anything from `10s`, `1min` or `15min` up to `1h`, `4h`, `1D` or `1W`.
+  Buckets are aligned to New York time.
+- **No duplicates:** articles are stored once, keyed by Alpaca's article id. Article–ticker links,
+  scores, and time-series buckets (ticker, scorer, bucket size, start) are unique too. Re-running
+  replaces buckets; it never appends a second copy.
+- **No double fetching:** a coverage ledger records which date ranges have been fetched for each
+  ticker, and a run downloads only the gaps.
+  - Tickers with the same gaps are fetched together in one multi-symbol request.
+  - Long gaps are fetched in 30-day chunks, and each chunk is recorded as soon as it completes. An
+    interrupted run therefore resumes where it stopped.
+  - The newest 15 minutes are re-checked on later runs, because providers still publish and edit
+    recent stories. Stories already stored are deduplicated.
+- **Scorers:**
+  - `lexicon` is the default: a fast, built-in list of financial words and phrases, with negation
+    handling.
+  - `finbert` is the ProsusAI/finbert model. It needs `pip install transformers torch`, uses your
+    GPU if one is available, and downloads about 440 MB on first use.
+  - You can add your own by putting a `NewsScorer` subclass in the plugins folder.
+  - Scores are stored per scorer, so trying a new scorer or bucket size re-scores stored articles
+    without downloading anything.
+- **Each time-series bucket** holds the article count, the mean score, a headline-weighted mean
+  (articles whose headline names the ticker count double), positive, negative and neutral
+  counts, and the minimum and maximum score.
+- **In Markets,** turn on **News sentiment** to see a sentiment panel under the price chart,
+  matched to the chart's bar size. If that range hasn't been scored yet, one click scores it.
+
+```bash
+alpaca-manager news --tickers AAPL,MSFT,NVDA --start 2025-01-01 --end 2025-06-30 --granularity 15min
+```
+
+For strategies and notebooks, `load_series` returns a stored series as a DataFrame:
+
+```python
+from alpaca_manager.news import load_series
+
+s = load_series("AAPL", granularity="1D", scorer="lexicon-v1")  # index = bucket END time
+daily = s["mean"].reindex(bars.index, method="ffill")           # no look-ahead
+```
+
+A custom scorer goes in the plugins folder:
+
+```python
+from alpaca_manager.news import NewsScorer
+
+class MyScorer(NewsScorer):
+    key, version, name = "mine", "1", "My scorer"   # bump version to re-score everything
+
+    def score_batch(self, texts):                    # [{"headline", "summary"}, ...]
+        return [0.0 for _ in texts]                  # one score in [-1, 1] per article
+```
 
 ## Market data notes
 

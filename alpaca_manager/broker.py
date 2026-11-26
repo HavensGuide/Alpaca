@@ -98,6 +98,7 @@ class Broker(Protocol):
     def get_snapshots(self, symbols: list[str]) -> dict[str, dict]: ...
     def get_news(self, symbols: list[str], limit: int = 20) -> list[dict]: ...
     def get_portfolio_history(self, period: str) -> list[dict]: ...
+    def iter_news(self, symbols: list[str], start: datetime, end: datetime): ...
 
 
 def _f(value) -> float | None:
@@ -332,6 +333,41 @@ class AlpacaBroker:
                 continue  # before the account was funded
             out.append({"t": int(t), "equity": float(eq), "pl": float(pl or 0)})
         return out
+
+
+def _news_item(a: dict) -> dict:
+    def ts(v):
+        return int(pd.Timestamp(v).timestamp()) if v else None
+    return {"id": int(a["id"]), "created_ts": ts(a.get("created_at")), "updated_ts": ts(a.get("updated_at")),
+            "headline": a.get("headline") or "", "summary": a.get("summary") or "",
+            "source": a.get("source") or "", "author": a.get("author") or "", "url": a.get("url") or "",
+            "symbols": list(a.get("symbols") or [])}
+
+
+def _alpaca_iter_news(self, symbols: list[str], start: datetime, end: datetime):
+    """Yield pages (lists of article dicts) of news for the symbols in [start, end), oldest first."""
+    from alpaca.data.historical.news import NewsClient
+
+    if not hasattr(self, "_news"):
+        self._news = NewsClient(self._api_key, self._secret_key)
+    params = {"symbols": ",".join(symbols), "start": pd.Timestamp(start).isoformat(),
+              "end": pd.Timestamp(end).isoformat(), "limit": 50, "sort": "asc",
+              "include_content": False}
+    token = None
+    while True:
+        if token:
+            params["page_token"] = token
+        resp = self._wrap(self._news.get, "/news", params)
+        items = [_news_item(a) for a in (resp.get("news") or [])]
+        # The API's end bound is inclusive; keep [start, end) so adjacent chunks never overlap.
+        end_ts = int(pd.Timestamp(end).timestamp())
+        yield [i for i in items if i["created_ts"] is not None and i["created_ts"] < end_ts]
+        token = resp.get("next_page_token")
+        if not token:
+            return
+
+
+AlpacaBroker.iter_news = _alpaca_iter_news
 
 
 def explain_api_error(exc, paper: bool, feed: str) -> str:
@@ -785,3 +821,73 @@ DemoBroker.get_bars = _demo_get_bars
 DemoBroker.get_snapshots = _demo_get_snapshots
 DemoBroker.get_news = _demo_get_news
 DemoBroker.get_portfolio_history = _demo_get_portfolio_history
+
+
+# --------------------------------------------------------------------------- #
+# Simulated news history for demo accounts
+# --------------------------------------------------------------------------- #
+_DEMO_POS = ["{s} beats estimates as revenue growth accelerates", "{s} shares rally after analyst upgrade",
+             "{s} raises guidance on strong demand", "{s} hits record high on robust earnings",
+             "Analysts turn bullish on {s} after partnership deal"]
+_DEMO_NEG = ["{s} misses estimates as margins weaken", "{s} shares slide after downgrade",
+             "{s} cuts guidance, warns of slowing demand", "{s} faces probe over accounting concerns",
+             "{s} falls as investors worry about rising costs"]
+_DEMO_NEU = ["{s} to present at industry conference", "{s} schedules quarterly results call",
+             "What to watch for {s} this week", "{s} files annual report"]
+
+
+def _demo_day_articles(symbol: str, day) -> list[dict]:
+    """Deterministic simulated articles whose PRIMARY ticker is `symbol` on `day` (NY date)."""
+    rng = random.Random(_seed("news", symbol, day.isoformat()))
+    weekend = day.weekday() >= 5
+    n = rng.choice([0, 0, 1]) if weekend else rng.choice([0, 1, 1, 2, 2, 3, 4])
+    if not n:
+        return []
+    # Tone follows the simulated price move of that day.
+    base = DEMO_MARKET._base(symbol, "1Day", datetime.now(timezone.utc))
+    ts = pd.Timestamp(day).tz_localize(NY).tz_convert("UTC")
+    move = 0.0
+    if ts in base.index:
+        i = base.index.get_loc(ts)
+        if i > 0:
+            move = float(base["close"].iat[i] / base["close"].iat[i - 1] - 1)
+    out = []
+    universe = sorted(_DEMO_PRICES)
+    for k in range(n):
+        r = rng.random()
+        p_pos = 0.5 + max(-0.35, min(0.35, move * 25))
+        pool = _DEMO_NEU if r < 0.25 else (_DEMO_POS if rng.random() < p_pos else _DEMO_NEG)
+        minute = rng.randrange(4 * 60, 20 * 60)
+        created = (pd.Timestamp(day).tz_localize(NY) + pd.Timedelta(minutes=minute)).tz_convert("UTC")
+        symbols = [symbol]
+        if symbol in universe and rng.random() < 0.25:  # some stories mention a peer too
+            peer = rng.choice([u for u in universe if u != symbol])
+            symbols.append(peer)
+        out.append({"id": _seed("article", symbol, day.isoformat(), k) % 2_000_000_000 + 1,
+                    "created_ts": int(created.timestamp()), "updated_ts": None,
+                    "headline": rng.choice(pool).format(s=symbol),
+                    "summary": "Simulated headline for the demo account.",
+                    "source": "Demo (simulated)", "author": "", "url": "", "symbols": symbols})
+    return out
+
+
+def _demo_iter_news(self: DemoBroker, symbols: list[str], start: datetime, end: datetime):
+    s_ts, e_ts = int(pd.Timestamp(start).timestamp()), int(pd.Timestamp(end).timestamp())
+    first = pd.Timestamp(start).tz_convert(NY).date() - timedelta(days=1)
+    last = pd.Timestamp(end).tz_convert(NY).date()
+    wanted = set(symbols)
+    leaders = sorted(wanted | set(_DEMO_PRICES))
+    found, day = {}, first
+    while day <= last:
+        for lead in leaders:  # stories led by any ticker that tag one we want
+            for a in _demo_day_articles(lead, day):
+                if wanted & set(a["symbols"]) and s_ts <= a["created_ts"] < e_ts:
+                    found[a["id"]] = a
+        day += timedelta(days=1)
+    items = list(found.values())
+    items.sort(key=lambda a: (a["created_ts"], a["id"]))
+    for i in range(0, max(len(items), 1), 50):
+        yield items[i:i + 50]
+
+
+DemoBroker.iter_news = _demo_iter_news

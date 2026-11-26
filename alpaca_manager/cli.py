@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import logging
 import os
 import webbrowser
@@ -10,7 +11,11 @@ from threading import Timer
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the Alpaca Manager web app.")
+    if sys.argv[1:2] == ["news"]:
+        news_main(sys.argv[2:])
+        return
+    parser = argparse.ArgumentParser(description="Run the Alpaca Manager web app. "
+                                                 "Use 'alpaca-manager news --help' for the news pipeline.")
     parser.add_argument("--host", default="127.0.0.1",
                         help="Interface to bind (default 127.0.0.1 - this computer only).")
     parser.add_argument("--port", type=int, default=8765)
@@ -89,6 +94,64 @@ def check_keys() -> None:
             print(f"  Alpaca: OK - account {info['account_number']}, status {info['status']}")
         except BrokerError as exc:
             print(f"  Alpaca: FAILED - {exc}")
+
+
+def news_main(argv: list[str]) -> None:
+    """alpaca-manager news --tickers AAPL,MSFT --start 2025-01-01 [--end ...] [--granularity 1h]"""
+    p = argparse.ArgumentParser(prog="alpaca-manager news",
+                                description="Fetch (only what's missing), score and store news sentiment time series.")
+    p.add_argument("--tickers", required=True, help="Comma-separated, e.g. AAPL,MSFT,NVDA")
+    p.add_argument("--start", required=True, help="Date or datetime, New York time (e.g. 2025-01-01 or 2025-01-01T09:30)")
+    p.add_argument("--end", help="Default: now")
+    p.add_argument("--granularity", default="1h", help="Bucket size: 30s, 1min, 5min, 15min, 1h, 4h, 1D, 1W ... (default 1h)")
+    p.add_argument("--scorer", default="lexicon", help="lexicon (default), finbert, or a plugin scorer key")
+    p.add_argument("--account", help="Account id or name to fetch with (default: first paper/live account)")
+    p.add_argument("--data-dir", help="Default ~/.alpaca_manager")
+    args = p.parse_args(argv)
+    if args.data_dir:
+        os.environ["ALPACA_MANAGER_DATA_DIR"] = args.data_dir
+
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from .api_news import parse_when
+    from .broker import AlpacaBroker, DemoBroker
+    from .config import Settings
+    from .db import Account, make_session_factory
+    from .news import NewsService, RunParams
+    from .vault import SecretBox
+
+    logging.basicConfig(level=logging.WARNING)
+    settings = Settings()
+    settings.ensure_dirs()
+    with make_session_factory(settings.db_url)() as s:
+        accounts = list(s.scalars(select(Account).order_by(Account.id)))
+    if args.account:
+        acct = next((a for a in accounts if str(a.id) == args.account or a.name == args.account), None)
+    else:
+        acct = next((a for a in accounts if a.mode != "demo"), None) or (accounts[0] if accounts else None)
+    if acct is None:
+        sys.exit("No matching account. Add one in the app first (or pass --account).")
+    if acct.mode == "demo":
+        broker = DemoBroker(seed=acct.id)
+    else:
+        broker = AlpacaBroker(acct.api_key, SecretBox(settings.data_dir).decrypt(acct.secret_enc),
+                              paper=acct.mode == "paper", data_feed=acct.data_feed)
+    svc = NewsService(settings.data_dir, settings.data_dir / "plugins")
+    provider = svc.provider_for(acct)
+    params = RunParams([t.strip().upper() for t in args.tickers.split(",") if t.strip()],
+                       parse_when(args.start), parse_when(args.end, datetime.now(timezone.utc)),
+                       args.granularity, args.scorer)
+    print(f"Account '{acct.name}' ({acct.mode}) -> {svc.pipeline(provider).store.path}")
+    try:
+        run_id, r = svc.run_now(provider, broker, params)
+    except Exception as exc:  # message already recorded on the run
+        sys.exit(f"Run failed: {exc}")
+    print(f"Run #{run_id} done: {r['requests']} page request(s), {r['new_articles']} new article(s), "
+          f"{r['scored']} scored, {r['buckets']} bucket(s) written at {params.granularity}.")
+    if not r["requests"]:
+        print("Everything in this range was already fetched - nothing was downloaded.")
 
 
 if __name__ == "__main__":

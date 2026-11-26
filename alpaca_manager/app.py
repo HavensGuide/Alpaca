@@ -14,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import api_extra
+from . import api_extra, api_news
+from .news import NewsService
 from .bots import BotRunner
 from .broker import AlpacaBroker, BrokerError, Leg
 from .config import Settings
@@ -48,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     registry = Registry(settings.data_dir / "plugins")
     market = MarketData()
     bots = BotRunner(engine, registry)
+    news = NewsService(settings.data_dir, settings.data_dir / "plugins")
 
     if settings.seed_demo:
         with sessions() as s:
@@ -67,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.bots = bots
     app.state.registry = registry
+    app.state.news = news
     app.state.settings = settings
 
     def db():
@@ -428,6 +431,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api_extra.register(app, engine=engine, db=db, get_account=get_account, broker_call=broker_call,
                        local_iso=local_iso, registry=registry, market=market, bots=bots)
+    api_news.register(app, db=db, get_account=get_account, broker_call=broker_call, engine=engine, news=news)
 
     # ------------------------------------------------------------------ #
     # UI

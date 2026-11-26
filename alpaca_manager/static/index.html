@@ -28,6 +28,7 @@
     <button class="tab" data-tab="markets">Markets</button>
     <button class="tab" data-tab="trade">Trade</button>
     <button class="tab" data-tab="performance">Performance</button>
+    <button class="tab" data-tab="news">News</button>
     <button class="tab" data-tab="strategies">Strategies</button>
     <button class="tab" data-tab="schedules">Schedules</button>
     <button class="tab" data-tab="rules">Price rules</button>
@@ -120,6 +121,7 @@
             <div id="mk-chart" class="chart-wrap"></div>
             <div id="mk-rsi" class="chart-wrap hidden"></div>
             <div id="mk-corr" class="chart-wrap hidden"></div>
+            <div id="mk-sent" class="chart-wrap hidden"></div>
             <div class="tiles" id="mk-stats"></div>
             <details class="data-table"><summary>Show data table</summary><div id="mk-table" class="table-wrap"></div></details>
           </div>
@@ -165,6 +167,33 @@
           <div><h3 class="h3">Recent round trips</h3><div id="pf-trades" class="table-wrap"></div></div>
         </div>
       </div>
+    </section>
+
+    <!-- NEWS -->
+    <section id="tab-news" class="panel">
+      <div class="section-head">
+        <div>
+          <h2>News sentiment</h2>
+          <p class="muted">Score Alpaca news for one or many tickers over any period, in buckets from seconds to weeks.
+            Every run saves to one database; articles are stored once and ranges already fetched are never downloaded again.</p>
+        </div>
+      </div>
+      <div class="bt-layout">
+        <div class="card bt-form-card"><h2>Fetch &amp; score</h2><form id="nw-form" autocomplete="off"></form><p class="hint" id="nw-db"></p></div>
+        <div>
+          <div class="card">
+            <div class="card-head"><h2 id="nw-title">Sentiment</h2>
+              <div class="row-gap"><label class="check"><input type="checkbox" id="nw-combine"> Combine tickers</label>
+                <label class="inline">Show <select id="nw-metric"><option value="mean">Average score</option><option value="wmean">Headline-weighted</option></select></label></div></div>
+            <div id="nw-gaps"></div>
+            <div id="nw-chart"><div class="empty-inline">Run a fetch, or pick a past run below.</div></div>
+            <div id="nw-count" class="chart-wrap"></div>
+            <div class="tiles" id="nw-tiles"></div>
+          </div>
+          <div class="card"><div class="card-head"><h2>Articles</h2><span class="muted small">newest first, up to 150</span></div><div id="nw-articles" class="table-wrap news-table"></div></div>
+        </div>
+      </div>
+      <div class="card"><div class="card-head"><h2>Runs</h2><span class="muted small">click a run to view its results</span></div><div id="nw-runs" class="table-wrap"></div></div>
     </section>
 
     <!-- STRATEGIES -->
@@ -285,5 +314,6 @@
   <script src="/static/markets.js"></script>
   <script src="/static/performance.js"></script>
   <script src="/static/strategies.js"></script>
+  <script src="/static/news.js"></script>
 </body>
 </html>

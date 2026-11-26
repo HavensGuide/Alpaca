@@ -95,7 +95,7 @@ class Registry:
                 sys.modules[mod_name] = module
                 spec.loader.exec_module(module)
                 found = self._classes_in(module)
-                if not found:
+                if not found and "NewsScorer" not in path.read_text(encoding="utf-8"):
                     self.errors.append({"source": path.name, "error": "No Strategy subclasses found"})
                 for cls in found:
                     self._add(cls, path.name)

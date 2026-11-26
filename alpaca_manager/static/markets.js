@@ -24,7 +24,7 @@ let mkReq = 0;
 function loadMkState() {
   const d = { series: [{ kind: "symbol", symbol: "SPY", label: "SPY", slot: 0 }], range: "6M", interval: "", type: "candles",
     overlays: ["sma:50"], custom: null, volume: true, rsi: false,
-    basketMode: "combined", corr: true, corrWindow: 60 };
+    basketMode: "combined", corr: true, corrWindow: 60, sent: false };
   try { return { ...d, ...JSON.parse(localStorage.getItem("am-markets") || "{}") }; } catch { return d; }
 }
 function saveMkState() { try { localStorage.setItem("am-markets", JSON.stringify(mk)); } catch { /* ignore */ } }
@@ -48,13 +48,15 @@ function renderMkControls() {
     ? basketSeg + `<span class="muted small">${n} series as % change from the start of the range.</span><span class="sep"></span>` +
       `<button class="chip toggle ${mk.corr ? "on" : ""}" data-flag="corr" title="Rolling correlation of returns, shown in a panel under the chart">Correlation</button>` +
       `<label class="inline">over <select id="mk-corr-win">${[20, 60, 120].map((w) => `<option value="${w}" ${w === mk.corrWindow ? "selected" : ""}>${w} bars</option>`).join("")}</select></label>` +
-      `<button class="chip" id="mk-matrix">Correlation matrix…</button>`
+      `<button class="chip" id="mk-matrix">Correlation matrix…</button>` +
+      `<button class="chip toggle ${mk.sent ? "on" : ""}" data-flag="sent" title="News sentiment per bucket, in a panel under the chart">News sentiment</button>`
     : basketSeg + `<span class="muted small">Overlays:</span> ` +
       [...MK_OVERLAYS, ...custom].map((o) => `<button class="chip toggle ${mk.overlays.includes(o.spec) ? "on" : ""}" data-ov="${o.spec}"><span class="lg-swatch" style="background:${seriesColor(o.slot)}"></span>${esc(o.label)}</button>`).join("") +
       `<button class="chip" id="mk-custom">${mk.custom ? "Change custom…" : "+ Custom…"}</button>` +
       `<span class="sep"></span>` +
       (mk.series[0]?.kind === "symbol" ? `<button class="chip toggle ${mk.volume ? "on" : ""}" data-flag="volume">Volume</button>` : "") +
-      `<button class="chip toggle ${mk.rsi ? "on" : ""}" data-flag="rsi">RSI 14</button>`;
+      `<button class="chip toggle ${mk.rsi ? "on" : ""}" data-flag="rsi">RSI 14</button>` +
+      `<button class="chip toggle ${mk.sent ? "on" : ""}" data-flag="sent" title="News sentiment per bucket, in a panel under the chart">News sentiment</button>`;
   $("#mk-chips").innerHTML = mk.series.length > 1 ? mk.series.map((s, i) => `<span class="series-chip"><span class="lg-swatch" style="background:${seriesColor(s.slot)}"></span>${esc(s.label)}<button aria-label="Remove ${esc(s.label)}" data-rm="${i}">✕</button></span>`).join("") : "";
   $("#mk-basket").innerHTML = `<option value="">Baskets…</option>` + mkBaskets.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join("");
   const cur = mk.series.length === 1 && mk.series[0].kind === "basket" ? mk.series[0].basket_id : "";
@@ -229,8 +231,15 @@ function basketForm(b = null) {
 /* ---------------- chart ---------------- */
 function destroyMkCharts() { mkCharts.forEach((c) => c.destroy()); mkCharts = []; }
 
+/* Highlight the watchlist rows that are on the chart (without refetching quotes). */
+function markWatchActive() {
+  const on = new Set(mk.series.filter((s) => s.kind === "symbol").map((s) => s.symbol));
+  $$("#watchlist .wl-row").forEach((r) => r.closest("li").classList.toggle("active", on.has(r.dataset.sym)));
+}
+
 async function loadMarketsChart() {
   renderMkControls();
+  markWatchActive();
   if (!state.accountId) { $("#mk-chart").innerHTML = `<div class="empty-inline">Add an account to load market data.</div>`; return; }
   // Drop baskets that no longer exist (e.g. deleted), and keep names current.
   mk.series = mk.series.filter((x) => x.kind !== "basket" || mkBaskets.some((b) => b.id === x.basket_id));
@@ -254,7 +263,7 @@ async function loadMarketsChart() {
     $("#mk-chart").classList.remove("loading");
     destroyMkCharts();
     $("#mk-chart").innerHTML = `<div class="empty-inline error-text">${esc(e.message)}</div>`;
-    $("#mk-head").innerHTML = ""; $("#mk-stats").innerHTML = ""; $("#mk-rsi").classList.add("hidden"); hideCorrPanel();
+    $("#mk-head").innerHTML = ""; $("#mk-stats").innerHTML = ""; $("#mk-rsi").classList.add("hidden"); hideCorrPanel(); hideSentPanel();
     return;
   }
   if (req !== mkReq) return; // a newer request superseded this one
@@ -272,6 +281,7 @@ async function loadMarketsChart() {
   mkLastCorr = data.correlation;
   if (compare) renderCompare(data, items, intraday);
   else { hideCorrPanel(); renderSingle(data, good[0], single, intraday); }
+  renderSentPanel(data, items, mkCharts[0]);
   loadMkNews();
 }
 
